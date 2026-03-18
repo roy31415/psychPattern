@@ -1,0 +1,133 @@
+# ==============================
+
+# Environment Variables / Secrets
+
+# ==============================
+
+.env
+.env.*
+!.env.example
+
+# ==============================
+
+# Python
+
+# ==============================
+
+**pycache**/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+
+venv/
+.env/
+.venv/
+ENV/
+env/
+
+# Python build artifacts
+
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Pytest / coverage
+
+.pytest_cache/
+.coverage
+htmlcov/
+
+# ==============================
+
+# Node / React
+
+# ==============================
+
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# React build output
+
+frontend/build/
+frontend/dist/
+
+# ==============================
+
+# Logs
+
+# ==============================
+
+*.log
+logs/
+
+# ==============================
+
+# Database
+
+# ==============================
+
+*.db
+*.sqlite3
+*.sqlite
+
+# ==============================
+
+# Docker
+
+# ==============================
+
+docker-compose.override.yml
+*.tar
+
+# ==============================
+
+# OS Files
+
+# ==============================
+
+.DS_Store
+Thumbs.db
+
+# ==============================
+
+# IDE / Editor
+
+# ==============================
+
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ==============================
+
+# Testing / Temp
+
+# ==============================
+
+tmp/
+temp/
+*.tmp
+
+# ==============================
+
+# Python ML artifacts
+
+# ==============================
+
+*.pkl
+*.joblib
+*.model
+*.h5
+
+# ==============================
+
+# Coverage reports
+
+# ==============================
+
+coverage/
