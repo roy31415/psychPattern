@@ -64,7 +64,31 @@ app = FastAPI(
 #middleware stack 
 app.add_middleware(
     CORSMiddleware, 
-    allow_origins=settings.CORS_ORIGINS, 
+    allow_origins=settings.ALLOWED_ORIGINS, 
+    allow_credentials=True,     #allows cookies and auth headers to be sent across origins 
     allow_methods=["*"], 
     allow_headers=["*"], 
-)
+    expose_headers=["Authorization", "Content-Type"] 
+) 
+
+#process only requests from allowed hosts to prevent Host header attacks 
+app.add_middleware(
+    TrustedHostMiddleware, 
+    allowed_hosts=["localhost", "127.0.0.1", "psychPatten"] 
+) 
+
+#rate limiting middleware to prevent abuse 
+app.state.limiter = limiter 
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler) 
+
+#register routers 
+#Register API routers for different modules 
+app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"]) 
+app.include_router(journal.router, prefix="/api/journal", tags=["Journal"]) 
+app.include_router(assessment.router, prefix="/api/assessment", tags=["Assessment"])
+app.include_router(insights.router, prefix="/api/insights", tags=["Insights"]) 
+
+@app.get("/api/health", tags=["Health"])
+async def health_check(): 
+    """Health check endpoint to verify the API is running""" 
+    return {"status": "ok", "version": settings.app_version} 

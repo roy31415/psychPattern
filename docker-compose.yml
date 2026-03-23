@@ -1,0 +1,99 @@
+#runs everything in the docker container 
+
+version: '3.9' 
+
+services:
+
+#postgres database
+  db:
+    image: postgres:latest 
+    container_name: psychPattern 
+    restart: unless-stopped #auto restart like a daemon process 
+    environment:
+      POSTGRES_USER: psychPatternUser
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}   #from .env file 
+      POSTGRES_DB: psychPatternDB 
+    ports:
+      - "5432:5432"   #expose the port to the host machine 
+    volumes:
+      - postgres_data:/var/lib/postgresql/data   #persist data in a named volume 
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql #initialize the database with the SQL script 
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U psychPatternUser -d psychPatternDB"]
+      interval: 10s 
+      timeout: 5s
+      retries: 5 
+    networks:
+      - psychPatternNetwork 
+    
+#Redis cache 
+  redis:
+    image: redis:latest 
+    container_name: psychPatternRedis 
+    restart: unless-stopped 
+    command: redis-server --requirepass ${REDIS_PASSWORD} #enable password authentication for Redis 
+    ports:
+      - "6379:6379" 
+    volumes:
+      - redis_data:/data 
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s 
+      timeout: 3s
+      retries: 3 
+    networks:
+      - psychPatternNetwork 
+
+#FastAPI backend 
+  backend:
+    build: 
+    context: ./backend 
+    container_name: psychPatternAPI 
+    restart: unless-stopped 
+    env_file: .env  #loads all env var from .env file 
+    ports:
+      - "8000:8000" 
+    environment:
+      DATABASE_URL: postgres://psychPatternUser:${POSTGRES_PASSWORD}@db:5432/psychPatternDB
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0 
+      volumes:
+        - ./backend:/app  #mount the backend code into the container for live updates during development 
+    depends_on:
+      db:
+        condition: service_healthy  #wait for the database to be healthy before starting the backend 
+      redis:
+        condition: service_healthy 
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload 
+    networks:
+      - psychPatternNetwork 
+
+
+#React frontend 
+  frontend:
+    build: 
+      context: ./frontend 
+      dockerfile: Dockerfile 
+    container_name: psychPatternFrontend 
+    restart: unless-stopped 
+    ports:
+      - "3000:3000" 
+    environment:
+      REACT_APP_API_URL: http://backend:8000  #point the frontend to the backend service 
+    volumes:
+      - ./frontend:/app  #mount the frontend code for live updates during development 
+    depends_on:
+      backend:
+        condition: service_healthy  #wait for the backend to be healthy before starting the frontend 
+    command: npm start 
+    networks:
+      - psychPatternNetwork 
+
+#Named Volumes for data persistence 
+volumes:
+  postgres_data: 
+  redis_data: 
+
+#Network for inter-service communication 
+networks:
+  psychPatternNetwork: 
+    driver: bridge 
