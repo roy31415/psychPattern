@@ -65,7 +65,7 @@ class SentimentAnalyzer:
 
     #normalize data and mood to same range 
     def __init__(self): 
-        self.scalaer = StandardScaler() 
+        self.scaler = StandardScaler() 
 
     #main pattern analysis func, runs all pattern detectors 
     def analyze_user_patterns(self, entries: list[dict]) -> list[dict]: 
@@ -126,7 +126,7 @@ class SentimentAnalyzer:
         
         #Determine trend direction and confidence 
         trend_direction = "improving" if slope > 0 else "declining" 
-        confidence = round(mmin(abs(slope) * r_squared, 1.0), 3) 
+        confidence = round(min(abs(slope) * r_squared, 1.0), 3) 
 
         if abs(slope) < 0.05:    #<0.05 mood points/day is negligible 
             return None 
@@ -146,8 +146,8 @@ class SentimentAnalyzer:
             }
         }
     
+    #calculates pearson correlation between sleep hours and mood 
     def _detect_sleep_mood_correlation(self, df: pd.DataFrame) -> Optional[dict]: 
-        #calculates pearson correlation between sleep hours and mood 
 
         #only use rows where both sleep and mood are recorded 
         valid_df = df[df['sleep_hours'].notna() & df['mood_score'].notna()] 
@@ -155,4 +155,162 @@ class SentimentAnalyzer:
         if len(valid_df) < self.MIN_DATA_POINTS: 
             return None 
         
-        #
+        #scipy.stats.pearsonr returns (correlation, p_value) 
+        #p_value < 0.5 means the correlation is statistically significant 
+        correlation, p_value = stats.pearsonr(
+            valid_df['sleep_hours'].astype(float), 
+            valid_df['mood_Score'].astype(float)
+        ) 
+
+        #only report if significant as per stat AND moderate correlation 
+        if p_value > 0.05 or abs(correlation) < 0.3: 
+            return None 
+        
+        optimal_sleep = valid_df.groupby(
+            pd.cut(valid_df['sleep_hours'], bins=[0, 5, 6, 7, 8, 9, 24]) 
+        )['mood_score'].mean().idxmax() 
+
+        return {
+            "pattern_type": "sleep_mood_correlation", 
+            "confidence": round(abs(correlation), 3), 
+            "insight_data": {
+                "correlation": round(correlation, 3), 
+                "p_value": round(p_value, 4), 
+                "insight": (
+                    f"Sleep strongly affects your mood(correlation: {correlation: .2f}). "
+                ), 
+                "recommendation": (
+                    "Prioritize consistent sleep as your primary mood regulation strategy and aim for 7-9 hrs as per your personal data. "
+                )
+            }
+        } 
+    
+    #detects is anxiety related words are increasing in journal entries, by comparing them with the current and past week(s). 
+    #catches gradual escalation that the user(s) might not be noticing. 
+    def _detect_anxiety_escalation(self, df: pd.DataFrame) -> Optional[dict]: 
+        if 'detected_tags' not in df.columns: 
+            return None 
+        
+        anxiety_words = {"anxious", "panic", "worried"} 
+
+        #calc anxiety word count per entry 
+        df['anxiety_count'] = df['detected_Tags'].apply(
+            lambda tags: len(set(tags or []) & anxiety_words) 
+        )   #.apply() runs a function on each row 
+
+        if df['anxiety_count'].sum() == 0: 
+            return None     #no anxiety detected at all 
+        
+        #split into current week vs previous week 
+        midpoint = len(df) // 2 
+        current_avg = df.iloc[midpoint:]['anxiety_count'].mean() 
+        previous_avg = df.iloc[:midpoint]['anxiety_count'].mean() 
+
+        if previous_avg == 0: 
+            return None 
+        
+        #current increase in anxiety language 
+        current_increase = ((current_avg - previous_avg) / previous_avg) * 100
+
+        if current_increase < 50:   #<50% increase = !significant 
+            return None 
+        
+        return {
+            "pattern_type": "anxiety_escalation",
+            "confidence": round(min(current_increase / 200, 1.0), 3), 
+            "insight_data": {
+                "current_increase": round(current_increase, 1), 
+                "recommendation": (
+                    "an increase in anxiety related language has been detected. Need therapy!!!" 
+                ), 
+                "resources": ["therapist_finder"] 
+            }
+        }
+    
+    #determines is days with exercise correlate with better mood 
+    #point-biserial correlation: binary (exercised.didn't) vs continuous (mood) 
+    def _detect_Exercise_impact(self, df: pd.DataFrame) -> Optional[dict]: 
+        valid_df = df[df['exercise_minutes'].notna() & df['mood_score'].notna()].copy() 
+
+        if len(valid_df) < self.MIN_DATA_POINTS: 
+            return None 
+        
+        #binary: 1 if exercised (>= 30 min(WHO recommended as min)), 0 if otherwise 
+        valid_df['exercised'] = (valid_df['exercise_minutes'] >= 30).astype(int) 
+
+        exercise_days_mood = valid_df[valid_df['exercised'] == 1]['mood_score'].mean() 
+        no_exercise_days_mood = valid_df[valid_df['exercised'] == 0]['mood_score'].mean() 
+
+        mood_difference = exercise_days_mood - no_exercise_days_mood 
+
+        if abs(mood_difference) < 1.0:   #negligible 
+            return None 
+        
+        correlation, p_value = stats.pointbiserialr(
+            valid_df['exercised'], 
+            valid_df['mood_score'].astype(float) 
+        ) 
+
+        if p_value > 0.05: 
+            return None 
+        
+        return {
+            "pattern_type": "exercise_impact",
+            "confidence": round(abs(correlation), 3),
+            "insight_data": {
+                "mood with exercise": round(exercise_days_mood, 3),
+                "mood without exercise": round(no_exercise_days_mood, 2),
+                "mood_boost": round(mood_difference, 2), 
+                "insight": (
+                    f"Exercise has a significant impact on your mood (correlation: {correlation: .2f}). "
+                ),
+                "recommendation": (
+                    "Incorporate regular exercise into your routine to boost your mood. "
+                )
+            }
+        } 
+    
+    #detect day of week mood patterns, e.g. consistently worse on mondays, better on weekends
+    def _detect_weekly_cycles(self, df: pd.DataFrame) -> Optional[dict]: 
+       valid_df = df[df['mood_score'].notna()].copy() 
+
+       #min 2 weeks needed to detect weekly patterns 
+       if len(valid_df) < 14: 
+           return None 
+       
+       valid_df['day_of_week'] = valid_df['created_at'].dt.day_name() 
+
+       #mood scores grouped by day of week 
+       day_groups = [group['moood_score'].values 
+                     for _, group in valid_df.groupby('day_of_week')
+                     if len(group) >= 2] 
+       
+       if len(day_groups) < 3: 
+           return None     #not enough data for multiple days 
+       
+       #oneway ANOVA test to see if mood differs significantly across days 
+       f_stat, p_value = stats.f_oneway(*day_groups) 
+
+       if p_value > 0.05: 
+              return None     #no significant difference between days 
+       
+       #find besta nd worst days 
+       day_means = valid_df.groupby('day_of_week')['mood_score'].mean() 
+       best_day = day_means.idxmax() 
+       worst_day = day_means.idxmin() 
+
+       return {
+              "pattern_type": "weekly_cycles", 
+              "confidence": round(1 - p_value, 3), 
+              "insight_data": {
+                "best_day": best_day, 
+                "worst_day": worst_day, 
+                "day_avg": day_means.round(2).to_dict(),
+                "insight": (
+                     f"Your mood varies across the week with {best_day}s being the best and {worst_day}s being the worst. "
+                ), 
+                "recommendation": (
+                     f"Consider scheduling more enjoyable activities on {worst_day}s and leveraging your better mood on {best_day}s for productivity or socializing. "
+                )
+              }
+       }
